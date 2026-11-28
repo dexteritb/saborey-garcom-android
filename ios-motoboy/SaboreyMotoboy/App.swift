@@ -1,0 +1,233 @@
+// App do motoboy Saborey (iPhone): abre o app do motoboy do sistema (/motoboy) e, enquanto
+// ele tem entrega em rota, manda o GPS em segundo plano (tela apagada, Google Maps aberto etc.).
+// A página chama window.SaboreyMotoboy.rastrear(...) — igual ao app Android.
+import SwiftUI
+import WebKit
+import CoreLocation
+
+let SERVIDOR = URL(string: "https://garcom.ecodados.app.br")!
+let FUNDO = UIColor(red: 0.086, green: 0.071, blue: 0.059, alpha: 1)
+let VERSAO = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0"
+
+@main
+struct SaboreyMotoboyApp: App {
+    var body: some Scene {
+        WindowGroup {
+            WebTela().background(Color(FUNDO).ignoresSafeArea())
+        }
+    }
+}
+
+struct WebTela: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> WebController { WebController() }
+    func updateUIViewController(_ vc: WebController, context: Context) {}
+}
+
+/// Recebe as mensagens da página sem prender o WebController (evita ciclo de memória).
+final class Mensageiro: NSObject, WKScriptMessageHandler {
+    weak var alvo: WKScriptMessageHandler?
+    init(_ alvo: WKScriptMessageHandler) { self.alvo = alvo }
+    func userContentController(_ uc: WKUserContentController, didReceive m: WKScriptMessage) { alvo?.userContentController(uc, didReceive: m) }
+}
+
+final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    private var web: WKWebView!
+    private let gps = Rastreio.shared
+
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = FUNDO
+        let cfg = WKWebViewConfiguration()
+        cfg.allowsInlineMediaPlayback = true
+        cfg.mediaTypesRequiringUserActionForPlayback = [] // som do aviso de entrega nova
+        cfg.applicationNameForUserAgent = "SaboreyMotoboyApp/\(VERSAO) Mobile/15E148 Safari/604.1"
+        // ponte com a página: mesmo formato do app Android (estado() precisa responder na hora)
+        let ponte = """
+        (function () {
+          var st = "parado";
+          window.__saboreyEstado = function (s) { st = s; try { window.dispatchEvent(new Event("saborey-app")); } catch (e) {} };
+          var env = function (o) { try { window.webkit.messageHandlers.saborey.postMessage(o); } catch (e) {} };
+          window.SaboreyMotoboy = {
+            rastrear: function (l, t, o) { env({ acao: "rastrear", ligar: !!l, sessao: t || "", base: o || "" }); },
+            estado: function () { return st; },
+            pedirPermissao: function () { env({ acao: "permissao" }); },
+            versao: function () { return "\(VERSAO)"; }
+          };
+        })();
+        """
+        cfg.userContentController.addUserScript(WKUserScript(source: ponte, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        cfg.userContentController.add(Mensageiro(self), name: "saborey")
+
+        web = WKWebView(frame: .zero, configuration: cfg)
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        web.isOpaque = false
+        web.backgroundColor = FUNDO
+        web.scrollView.backgroundColor = FUNDO
+        web.allowsBackForwardNavigationGestures = true
+        web.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(web)
+        NSLayoutConstraint.activate([
+            web.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            web.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            web.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            web.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+        gps.aoMudar = { [weak self] e in
+            self?.web.evaluateJavaScript("window.__saboreyEstado && window.__saboreyEstado('\(e)')", completionHandler: nil)
+        }
+        abrir()
+    }
+
+    private func abrir() { web.load(URLRequest(url: SERVIDOR.appendingPathComponent("motoboy"))) }
+
+    // mensagens da página
+    func userContentController(_ uc: WKUserContentController, didReceive m: WKScriptMessage) {
+        guard let d = m.body as? [String: Any], let acao = d["acao"] as? String else { return }
+        switch acao {
+        case "rastrear":
+            if (d["ligar"] as? Bool) == true { gps.ligar(sessao: d["sessao"] as? String ?? "", base: d["base"] as? String ?? "") }
+            else { gps.desligar() }
+        case "permissao": gps.pedirPermissao(abrirAjustes: true)
+        default: break
+        }
+    }
+
+    private func ehNosso(_ u: URL) -> Bool { u.scheme == "https" && u.host == SERVIDOR.host }
+
+    // Google Maps, WhatsApp, telefone: abre fora do app
+    func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let u = a.request.url else { return decisionHandler(.cancel) }
+        if u.scheme == "about" || u.scheme == "data" || u.scheme == "blob" { return decisionHandler(.allow) }
+        if ehNosso(u) && a.targetFrame != nil { return decisionHandler(.allow) }
+        UIApplication.shared.open(u)
+        decisionHandler(.cancel)
+    }
+
+    func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures f: WKWindowFeatures) -> WKWebView? {
+        if let u = a.request.url { if ehNosso(u) { w.load(a.request) } else { UIApplication.shared.open(u) } }
+        return nil
+    }
+
+    func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { semInternet() }
+    func webViewWebContentProcessDidTerminate(_ w: WKWebView) { abrir() }
+
+    private func semInternet() {
+        let url = SERVIDOR.appendingPathComponent("motoboy").absoluteString
+        web.loadHTMLString("""
+        <html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+        <body style="background:#16120F;color:#f6ecdf;font:18px -apple-system,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;height:90vh;text-align:center;gap:16px">
+        <div style="font-size:48px">📶</div><div>Sem conexão com a Saborey.</div>
+        <a href="\(url)" style="font-size:18px;padding:14px 24px;border-radius:12px;background:#f0a830;color:#1e1408;font-weight:bold;text-decoration:none">Tentar de novo</a></body></html>
+        """, baseURL: nil)
+    }
+
+    // alert/confirm da página (ex.: "Devolver entrega?")
+    func webView(_ w: WKWebView, runJavaScriptAlertPanelWithMessage msg: String, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let a = UIAlertController(title: nil, message: msg, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
+        present(a, animated: true)
+    }
+
+    func webView(_ w: WKWebView, runJavaScriptConfirmPanelWithMessage msg: String, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let a = UIAlertController(title: nil, message: msg, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "Cancelar", style: .cancel) { _ in completionHandler(false) })
+        a.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
+        present(a, animated: true)
+    }
+}
+
+/// GPS em segundo plano: só liga quando a página pede (entrega em rota) e desliga sozinho
+/// quando o sistema responde que não há mais entrega em rota ou a sessão cai.
+final class Rastreio: NSObject, CLLocationManagerDelegate {
+    static let shared = Rastreio()
+    private let lm = CLLocationManager()
+    private var sessao = ""
+    private var base = SERVIDOR.absoluteString
+    private var quer = false
+    private var ativo = false
+    private var ultimoEnvio = Date.distantPast
+    var aoMudar: ((String) -> Void)?
+    private var estado = "parado" {
+        didSet { if estado != oldValue { let e = estado; DispatchQueue.main.async { self.aoMudar?(e) } } }
+    }
+
+    override init() {
+        super.init()
+        lm.delegate = self
+        lm.desiredAccuracy = kCLLocationAccuracyBest
+        lm.distanceFilter = 5
+        lm.activityType = .automotiveNavigation
+        lm.pausesLocationUpdatesAutomatically = false
+    }
+
+    private var status: CLAuthorizationStatus { lm.authorizationStatus }
+    private var autorizado: Bool { status == .authorizedAlways || status == .authorizedWhenInUse }
+
+    func ligar(sessao s: String, base b: String) {
+        if !s.isEmpty { sessao = s }
+        if let u = URL(string: b), u.scheme == "https", u.host == SERVIDOR.host { base = b }
+        guard !sessao.isEmpty else { return }
+        quer = true
+        guard autorizado else {
+            if status == .notDetermined { pedirPermissao(abrirAjustes: false) } else { estado = "sem_permissao" }
+            return
+        }
+        iniciar()
+    }
+
+    private func iniciar() {
+        guard !ativo else { estado = "ativo"; return }
+        lm.allowsBackgroundLocationUpdates = true // segue mandando com a tela apagada (barra azul do iPhone)
+        lm.showsBackgroundLocationIndicator = true
+        lm.startUpdatingLocation()
+        ativo = true
+        estado = "ativo"
+    }
+
+    func desligar() {
+        quer = false
+        if ativo {
+            lm.stopUpdatingLocation()
+            lm.allowsBackgroundLocationUpdates = false
+            ativo = false
+        }
+        estado = (autorizado || status == .notDetermined) ? "parado" : "sem_permissao"
+    }
+
+    func pedirPermissao(abrirAjustes: Bool) {
+        if status == .notDetermined { lm.requestWhenInUseAuthorization() }
+        else if !autorizado, abrirAjustes, let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+    }
+
+    func locationManagerDidChangeAuthorization(_ m: CLLocationManager) {
+        if autorizado { if quer { iniciar() } else if estado == "sem_permissao" { estado = "parado" } }
+        else if status != .notDetermined { if ativo { lm.stopUpdatingLocation(); ativo = false }; estado = "sem_permissao" }
+    }
+
+    func locationManager(_ m: CLLocationManager, didUpdateLocations locs: [CLLocation]) {
+        guard let l = locs.last, l.horizontalAccuracy >= 0, Date().timeIntervalSince(ultimoEnvio) >= 4 else { return }
+        ultimoEnvio = Date()
+        mandar(l)
+    }
+
+    private func mandar(_ l: CLLocation) {
+        guard let url = URL(string: base.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/api/sis/motoboy/pos") else { return }
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(sessao, forHTTPHeaderField: "x-sessao")
+        var corpo: [String: Any] = ["lat": l.coordinate.latitude, "lng": l.coordinate.longitude, "precisao": Int(l.horizontalAccuracy), "app": "ios"]
+        if l.speed >= 0 { corpo["velocidade"] = l.speed }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: corpo)
+        URLSession.shared.dataTask(with: req) { [weak self] dados, resp, _ in
+            guard let cod = (resp as? HTTPURLResponse)?.statusCode else { return } // sem internet: tenta no próximo ponto
+            let txt = dados.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            if cod == 401 || cod == 403 || (cod < 400 && txt.contains("\"ativo\":false")) {
+                DispatchQueue.main.async { self?.desligar() }
+            }
+        }.resume()
+    }
+}

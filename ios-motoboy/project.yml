@@ -1,0 +1,21 @@
+# Projeto Xcode gerado pelo XcodeGen no GitHub (não precisa de Mac).
+name: SaboreyMotoboy
+options:
+  deploymentTarget:
+    iOS: "15.0"
+targets:
+  SaboreyMotoboy:
+    type: application
+    platform: iOS
+    sources: [SaboreyMotoboy]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: br.com.saborey.motoboy
+        INFOPLIST_FILE: SaboreyMotoboy/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Manual

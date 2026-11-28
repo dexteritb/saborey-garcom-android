@@ -1,0 +1,56 @@
+# Compila o app do motoboy (iPhone), assina e manda para o TestFlight.
+# Tudo vem dos segredos do GitHub: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, APPLE_TEAM_ID, MATCH_PASSWORD.
+default_platform(:ios)
+
+BUNDLE = "br.com.saborey.motoboy"
+
+platform :ios do
+  lane :beta do
+    setup_ci # chaveiro temporário na máquina do GitHub
+
+    api_key = app_store_connect_api_key(
+      key_id: ENV["ASC_KEY_ID"],
+      issuer_id: ENV["ASC_ISSUER_ID"],
+      key_content: ENV["ASC_KEY_P8"],
+      in_house: false
+    )
+
+    # Certificado e perfil de distribuição: criados na 1ª vez e guardados (cifrados com MATCH_PASSWORD)
+    # no ramo "certificados-ios" deste mesmo repositório; nas próximas vezes só reaproveita.
+    match(
+      type: "appstore",
+      app_identifier: BUNDLE,
+      team_id: ENV["APPLE_TEAM_ID"],
+      api_key: api_key,
+      storage_mode: "git",
+      git_url: "https://github.com/#{ENV['GITHUB_REPOSITORY']}.git",
+      git_branch: "certificados-ios",
+      git_basic_authorization: Base64.strict_encode64("x-access-token:#{ENV['GITHUB_TOKEN']}"),
+      readonly: false
+    )
+    perfil = ENV["sigh_#{BUNDLE}_appstore_profile-name"]
+
+    update_code_signing_settings(
+      path: "SaboreyMotoboy.xcodeproj",
+      use_automatic_signing: false,
+      team_id: ENV["APPLE_TEAM_ID"],
+      targets: ["SaboreyMotoboy"],
+      bundle_identifier: BUNDLE,
+      code_sign_identity: "Apple Distribution",
+      profile_name: perfil
+    )
+
+    build_app(
+      project: "SaboreyMotoboy.xcodeproj",
+      scheme: "SaboreyMotoboy",
+      configuration: "Release",
+      export_method: "app-store",
+      xcargs: "CURRENT_PROJECT_VERSION=#{ENV['BUILD_NUM'] || '1'}",
+      export_options: { provisioningProfiles: { BUNDLE => perfil } },
+      output_directory: "build",
+      output_name: "SaboreyMotoboy.ipa"
+    )
+
+    upload_to_testflight(api_key: api_key, skip_waiting_for_build_processing: true)
+  end
+end
