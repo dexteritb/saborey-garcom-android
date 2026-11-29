@@ -597,7 +597,7 @@ fun TelaCardapio(e: Estado, mesa: String, comandaId: Long?) {
         LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 10.dp)) {
             if (lista.isEmpty()) item { Text("Nada encontrado.", color = Apagado, modifier = Modifier.fillMaxWidth().padding(30.dp), textAlign = TextAlign.Center) }
             items(lista, key = { it.optString("id") }) { p ->
-                val sem = (p.optBoolean("estoque_controla") || p.optInt("estoque_controla") == 1) && p.optDouble("estoque", 1.0) <= 0
+                val sem = ((p.optBoolean("estoque_controla") || p.optInt("estoque_controla") == 1) && p.optDouble("estoque", 1.0) <= 0) || p.optBoolean("esgotado_hoje")
                 val q = e.carrinho.filter { it.id == p.optString("id") }.sumOf { it.q }
                 Row(Modifier.fillMaxWidth().background(Painel, RoundedCornerShape(14.dp)).clickable(enabled = !sem) {
                     if (e.opcoes(p).isEmpty() && e.sabores(p).isEmpty()) e.adicionar(p, -1, -1, 1, "", emptyList()) else escolhendo = p
