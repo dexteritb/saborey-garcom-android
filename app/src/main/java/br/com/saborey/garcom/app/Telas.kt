@@ -629,7 +629,8 @@ fun Opcoes(e: Estado, p: JSONObject, fechar: () -> Unit) {
     val ops = e.opcoes(p); val sab = e.sabores(p)
     val pizza = p.optString("categoria") == "Pizzas" && ops.isNotEmpty()
     var o by remember { mutableStateOf(if (ops.isEmpty()) -1 else if (pizza && ops.size > 2) 2 else 0) }
-    var f by remember { mutableStateOf(if (sab.isEmpty()) -1 else 0) }
+    val off = p.optJSONArray("sabores_esgotados").textos().toSet() // sabores esgotados (tela Esgotados do sistema)
+    var f by remember { mutableStateOf(if (sab.isEmpty()) -1 else maxOf(0, sab.indexOfFirst { it !in off })) }
     var q by remember { mutableStateOf(1) }
     var obs by remember { mutableStateOf("") }
     val x = remember { mutableStateListOf<String>() }
@@ -645,7 +646,10 @@ fun Opcoes(e: Estado, p: JSONObject, fechar: () -> Unit) {
         }
         if (sab.isNotEmpty()) {
             Text("Sabor", color = Apagado, fontSize = 13.sp)
-            sab.forEachIndexed { i, n -> val sel = i == f; Botao(n, Modifier.fillMaxWidth(), if (sel) Tinta else Painel2, if (sel) Fundo else Tinta) { f = i } }
+            sab.forEachIndexed { i, n ->
+                val sel = i == f; val esg = n in off
+                Botao(if (esg) "$n · esgotado" else n, Modifier.fillMaxWidth(), if (sel) Tinta else Painel2, if (esg) Apagado else if (sel) Fundo else Tinta) { if (!esg) f = i }
+            }
         }
         if (pizza && max > 1) {
             Text("Sabores da $tam (até $max)", color = Apagado, fontSize = 13.sp)
