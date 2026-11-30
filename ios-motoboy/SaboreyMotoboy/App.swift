@@ -160,6 +160,7 @@ final class Rastreio: NSObject, CLLocationManagerDelegate {
     private let mem = UserDefaults.standard
     private var ativo = false
     private var ultimoEnvio = Date.distantPast
+    private var sessaoFundo: AnyObject? // iOS 17+: mantém o GPS valendo com o app em segundo plano
     var aoMudar: ((String) -> Void)?
     private var estado = "parado" {
         didSet { if estado != oldValue { let e = estado; DispatchQueue.main.async { self.aoMudar?(e) } } }
@@ -172,6 +173,12 @@ final class Rastreio: NSObject, CLLocationManagerDelegate {
         lm.distanceFilter = 5
         lm.activityType = .automotiveNavigation
         lm.pausesLocationUpdatesAutomatically = false
+        // saiu do app (foi pro WhatsApp, Maps, tela apagada): garante que o GPS continua ligado
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let s = self, s.quer, s.autorizado else { return }
+            s.lm.allowsBackgroundLocationUpdates = true
+            s.lm.startUpdatingLocation()
+        }
     }
 
     private var status: CLAuthorizationStatus { lm.authorizationStatus }
@@ -209,6 +216,7 @@ final class Rastreio: NSObject, CLLocationManagerDelegate {
         lm.startUpdatingLocation()
         // com "Sempre": se o app for fechado, o iPhone o reabre escondido quando o motoboy anda
         lm.startMonitoringSignificantLocationChanges()
+        if #available(iOS 17.0, *), sessaoFundo == nil { sessaoFundo = CLBackgroundActivitySession() }
         ativo = true
         estado = "ativo"
         if status == .authorizedWhenInUse { lm.requestAlwaysAuthorization() } // iPhone pergunta "Mudar para Sempre?"
@@ -222,6 +230,8 @@ final class Rastreio: NSObject, CLLocationManagerDelegate {
             lm.allowsBackgroundLocationUpdates = false
             ativo = false
         }
+        if #available(iOS 17.0, *) { (sessaoFundo as? CLBackgroundActivitySession)?.invalidate() }
+        sessaoFundo = nil
         estado = (autorizado || status == .notDetermined) ? "parado" : "sem_permissao"
     }
 
@@ -247,10 +257,15 @@ final class Rastreio: NSObject, CLLocationManagerDelegate {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(sessao, forHTTPHeaderField: "x-sessao")
-        var corpo: [String: Any] = ["lat": l.coordinate.latitude, "lng": l.coordinate.longitude, "precisao": Int(l.horizontalAccuracy), "app": "ios"]
+        let fundo = UIApplication.shared.applicationState != .active
+        var corpo: [String: Any] = ["lat": l.coordinate.latitude, "lng": l.coordinate.longitude, "precisao": Int(l.horizontalAccuracy), "app": "ios", "fundo": fundo]
         if l.speed >= 0 { corpo["velocidade"] = l.speed }
         req.httpBody = try? JSONSerialization.data(withJSONObject: corpo)
+        // em segundo plano o iPhone pode congelar o app no meio do envio: pede um tempinho pra terminar
+        var tarefa = UIBackgroundTaskIdentifier.invalid
+        tarefa = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(tarefa); tarefa = .invalid }
         URLSession.shared.dataTask(with: req) { [weak self] dados, resp, _ in
+            defer { DispatchQueue.main.async { if tarefa != .invalid { UIApplication.shared.endBackgroundTask(tarefa); tarefa = .invalid } } }
             guard let cod = (resp as? HTTPURLResponse)?.statusCode else { return } // sem internet: tenta no próximo ponto
             let txt = dados.flatMap { String(data: $0, encoding: .utf8) } ?? ""
             if cod == 401 || cod == 403 || (cod < 400 && txt.contains("\"ativo\":false")) {
