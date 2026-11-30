@@ -57,7 +57,7 @@ class Localizacao : Service() {
                 ligado = true; ativo = true
             } catch (_: SecurityException) { stopSelf() }
         }
-        return START_NOT_STICKY
+        return START_REDELIVER_INTENT // se o Android matar o app (fechou, falta de memória), volta sozinho
     }
 
     private fun mandar(l: Location) {

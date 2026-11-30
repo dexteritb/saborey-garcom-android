@@ -9,8 +9,18 @@ let SERVIDOR = URL(string: "https://garcom.ecodados.app.br")!
 let FUNDO = UIColor(red: 0.086, green: 0.071, blue: 0.059, alpha: 1)
 let VERSAO = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0"
 
+/// Se o motoboy fechar o app (arrastar pra cima) com entrega em rota, o iPhone reabre o app
+/// escondido quando ele se desloca (~500 m) e o GPS volta a mandar sozinho.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ app: UIApplication, didFinishLaunchingWithOptions op: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        Rastreio.shared.restaurar()
+        return true
+    }
+}
+
 @main
 struct SaboreyMotoboyApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate
     var body: some Scene {
         WindowGroup {
             WebTela().background(Color(FUNDO).ignoresSafeArea())
@@ -146,7 +156,8 @@ final class Rastreio: NSObject, CLLocationManagerDelegate {
     private let lm = CLLocationManager()
     private var sessao = ""
     private var base = SERVIDOR.absoluteString
-    private var quer = false
+    private var quer = false { didSet { guardar() } }
+    private let mem = UserDefaults.standard
     private var ativo = false
     private var ultimoEnvio = Date.distantPast
     var aoMudar: ((String) -> Void)?
@@ -166,6 +177,19 @@ final class Rastreio: NSObject, CLLocationManagerDelegate {
     private var status: CLAuthorizationStatus { lm.authorizationStatus }
     private var autorizado: Bool { status == .authorizedAlways || status == .authorizedWhenInUse }
 
+    private func guardar() {
+        mem.set(quer, forKey: "rastreio.quer"); mem.set(sessao, forKey: "rastreio.sessao"); mem.set(base, forKey: "rastreio.base")
+    }
+
+    /// App aberto de novo (pelo motoboy ou pelo iPhone, em segundo plano): volta a rastrear se tinha entrega em rota.
+    func restaurar() {
+        guard mem.bool(forKey: "rastreio.quer"), let s = mem.string(forKey: "rastreio.sessao"), !s.isEmpty else { return }
+        sessao = s
+        if let b = mem.string(forKey: "rastreio.base"), let u = URL(string: b), u.host == SERVIDOR.host { base = b }
+        quer = true
+        if autorizado { iniciar() }
+    }
+
     func ligar(sessao s: String, base b: String) {
         if !s.isEmpty { sessao = s }
         if let u = URL(string: b), u.scheme == "https", u.host == SERVIDOR.host { base = b }
@@ -183,14 +207,18 @@ final class Rastreio: NSObject, CLLocationManagerDelegate {
         lm.allowsBackgroundLocationUpdates = true // segue mandando com a tela apagada (barra azul do iPhone)
         lm.showsBackgroundLocationIndicator = true
         lm.startUpdatingLocation()
+        // com "Sempre": se o app for fechado, o iPhone o reabre escondido quando o motoboy anda
+        lm.startMonitoringSignificantLocationChanges()
         ativo = true
         estado = "ativo"
+        if status == .authorizedWhenInUse { lm.requestAlwaysAuthorization() } // iPhone pergunta "Mudar para Sempre?"
     }
 
     func desligar() {
         quer = false
         if ativo {
             lm.stopUpdatingLocation()
+            lm.stopMonitoringSignificantLocationChanges()
             lm.allowsBackgroundLocationUpdates = false
             ativo = false
         }
@@ -204,7 +232,7 @@ final class Rastreio: NSObject, CLLocationManagerDelegate {
 
     func locationManagerDidChangeAuthorization(_ m: CLLocationManager) {
         if autorizado { if quer { iniciar() } else if estado == "sem_permissao" { estado = "parado" } }
-        else if status != .notDetermined { if ativo { lm.stopUpdatingLocation(); ativo = false }; estado = "sem_permissao" }
+        else if status != .notDetermined { if ativo { lm.stopUpdatingLocation(); lm.stopMonitoringSignificantLocationChanges(); ativo = false }; estado = "sem_permissao" }
     }
 
     func locationManager(_ m: CLLocationManager, didUpdateLocations locs: [CLLocation]) {
