@@ -1,0 +1,17 @@
+name: App do motoboy (iPhone) - situação no TestFlight
+on: workflow_dispatch
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ios-motoboy
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo gem install fastlane --no-document
+      - name: Consultar a Apple
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: fastlane ios status

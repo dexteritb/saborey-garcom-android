@@ -53,4 +53,19 @@ platform :ios do
 
     upload_to_testflight(api_key: api_key, skip_waiting_for_build_processing: true)
   end
+
+  # Só consulta: mostra cada build no TestFlight (processamento, revisão da Apple, grupos)
+  lane :status do
+    api_key = app_store_connect_api_key(key_id: ENV["ASC_KEY_ID"], issuer_id: ENV["ASC_ISSUER_ID"], key_content: ENV["ASC_KEY_P8"], in_house: false)
+    Spaceship::ConnectAPI.token = Spaceship::ConnectAPI::Token.from(hash: api_key)
+    app = Spaceship::ConnectAPI::App.find(BUNDLE)
+    UI.message("App: #{app.name} (#{app.id})")
+    app.get_builds(includes: "preReleaseVersion,buildBetaDetail,betaAppReviewSubmission,betaGroups", sort: "-uploadedDate", limit: 10).each do |b|
+      grupos = (b.respond_to?(:beta_groups) && b.beta_groups ? b.beta_groups.map(&:name).join(", ") : "?")
+      rev = b.beta_app_review_submission ? b.beta_app_review_submission.beta_review_state : "não enviado p/ revisão"
+      det = b.build_beta_detail
+      UI.important("BUILD #{b.app_version} (#{b.version}) enviado #{b.uploaded_date} | processamento: #{b.processing_state} | expirado: #{b.expired} | revisão externa: #{rev} | interno: #{det&.internal_build_state} | externo: #{det&.external_build_state} | grupos: #{grupos}")
+    end
+    app.get_beta_groups.each { |g| UI.important("GRUPO #{g.name} | interno: #{g.is_internal_group} | link público: #{g.public_link_enabled}") }
+  end
 end
