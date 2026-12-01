@@ -1,5 +1,10 @@
 name: App do motoboy (iPhone) - situação no TestFlight
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      distribuir:
+        description: "Número do build para entregar ao grupo Motoboy (vazio = só consultar)"
+        required: false
 jobs:
   status:
     runs-on: ubuntu-latest
@@ -15,3 +20,11 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: fastlane ios status
+      - name: Entregar build ao grupo Motoboy
+        if: ${{ inputs.distribuir != '' }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          BUILD: ${{ inputs.distribuir }}
+        run: fastlane ios distribuir && fastlane ios status
